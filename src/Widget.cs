@@ -18,7 +18,7 @@ namespace ClaudeLimit
 
         readonly IntPtr bar;
         ViewState state;
-        bool hover;
+        bool hover, vertical;
         string drawn;
 
         // Secondary taskbars only; written by a worker thread.
@@ -35,8 +35,9 @@ namespace ClaudeLimit
             var barRect = Native.WindowRect(bar);
             if (barRect.IsEmpty) return;
             Scale = Math.Max(96, Native.GetDpiForWindow(bar)) / 96f;
-            var trayLeft = TrayLeft(barRect);
-            if (trayLeft == null) return;
+            vertical = barRect.Height > barRect.Width;
+            var trayStart = TrayStart(barRect);
+            if (trayStart == null) return;
 
             if (Handle == IntPtr.Zero)
             {
@@ -52,17 +53,26 @@ namespace ClaudeLimit
                 });
             }
 
-            Place(barRect, trayLeft.Value);
+            Place(barRect, trayStart.Value);
             Paint();
         }
 
-        /// <summary>Left edge of the tray/clock area, or null while it is not known yet.</summary>
-        int? TrayLeft(Rectangle barRect)
+        /// <summary>
+        /// Left edge of the tray/clock area (top edge on a vertical taskbar), or null while it is not known yet.
+        /// </summary>
+        int? TrayStart(Rectangle barRect)
         {
-            var tray = Native.FindWindowEx(bar, IntPtr.Zero, "TrayNotifyWnd", null);
-            if (tray != IntPtr.Zero) return Native.WindowRect(tray).Left;
+            // Primary taskbars have a tray window; Windows 10 secondary taskbars have a clock window.
+            foreach (var cls in new[] { "TrayNotifyWnd", "ClockButton" })
+            {
+                var tray = Native.FindWindowEx(bar, IntPtr.Zero, cls, null);
+                if (tray == IntPtr.Zero || !Native.IsWindowVisible(tray)) continue;
+                var r = Native.WindowRect(tray);
+                return vertical ? r.Top : r.Left;
+            }
+            if (vertical) return barRect.Bottom - (int)(48 * Scale);
 
-            // Secondary taskbars draw their clock without a window, so ask UI Automation where it is.
+            // Windows 11 secondary taskbars draw their clock without a window, so ask UI Automation where it is.
             // Never on the UI thread: it shares an input queue with Explorer and must not block.
             if (!measuring && DateTime.UtcNow - measuredAt > ClockCheckInterval)
             {
@@ -92,9 +102,10 @@ namespace ClaudeLimit
             return Layout.ClockOffset(barRect, items, fallback);
         }
 
-        void Place(Rectangle barRect, int trayLeft)
+        void Place(Rectangle barRect, int trayStart)
         {
-            var width = (int)Math.Round(Draw.WidgetWidth(state.Settings) * Scale);
+            var length = (int)Math.Round((vertical ? Draw.VerticalLength : Draw.WidgetWidth(state.Settings)) * Scale);
+            var barLength = vertical ? barRect.Height : barRect.Width;
 
             var others = new List<Rectangle>();
             var covered = false;
@@ -104,12 +115,13 @@ namespace ClaudeLimit
                 if (h == Handle) { seenSelf = true; continue; }
                 if (!Native.IsWindowVisible(h)) continue;
                 var r = Native.WindowRect(h);
-                if (IsShellWindow(Native.ClassName(h)) || r.Width > barRect.Width / 2) { if (!seenSelf) covered = true; }
+                if (vertical) r = new Rectangle(r.Top, r.Left, r.Height, r.Width); // work along the taskbar
+                if (IsShellWindow(Native.ClassName(h)) || r.Width > barLength / 2) { if (!seenSelf) covered = true; }
                 else if (r.Width > 0) others.Add(r);
             }
 
-            var left = Layout.Left(trayLeft, width, (int)Math.Round(3 * Scale), others);
-            var target = new Rectangle(left, barRect.Top, width, barRect.Height);
+            var start = Layout.Left(trayStart, length, (int)Math.Round(3 * Scale), others);
+            var target = vertical ? new Rectangle(barRect.Left, start, barRect.Width, length) : new Rectangle(start, barRect.Top, length, barRect.Height);
             if (target == Bounds && target == Native.WindowRect(Handle) && !covered) return;
 
             var p = new Native.POINT { X = target.X, Y = target.Y };
@@ -120,7 +132,7 @@ namespace ClaudeLimit
 
         static bool IsShellWindow(string cls)
         {
-            return cls.StartsWith("Windows.UI.") || cls == "Start" || cls == "TrayDummySearchControl" || cls == "TrayNotifyWnd" || cls == "ReBarWindow32" || cls == "WorkerW";
+            return cls.StartsWith("Windows.UI.") || cls == "Start" || cls == "TrayDummySearchControl" || cls == "TrayNotifyWnd" || cls == "ReBarWindow32" || cls == "WorkerW" || cls == "ClockButton";
         }
 
         void Paint()

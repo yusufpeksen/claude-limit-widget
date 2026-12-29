@@ -11,6 +11,9 @@ namespace ClaudeLimit
     {
         readonly ViewState state;
         readonly PanelActions actions;
+        /// <summary>Windows 11 rounds the corners and adds a border and shadow itself.</summary>
+        static readonly bool Windows11 = Environment.OSVersion.Version.Build >= 22000;
+
         List<Hit> hits = new List<Hit>();
         TaskbarWidget owner;
         Rectangle anchor;
@@ -38,7 +41,13 @@ namespace ClaudeLimit
 
         protected override CreateParams CreateParams
         {
-            get { var p = base.CreateParams; p.ExStyle |= 0x80; return p; } // WS_EX_TOOLWINDOW: not in Alt+Tab
+            get
+            {
+                var p = base.CreateParams;
+                p.ExStyle |= 0x80;                       // WS_EX_TOOLWINDOW: not in Alt+Tab
+                if (!Windows11) p.ClassStyle |= 0x20000; // CS_DROPSHADOW
+                return p;
+            }
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -99,11 +108,7 @@ namespace ClaudeLimit
             using (var bmp = new Bitmap(1, 1))
             using (var g = Graphics.FromImage(bmp)) height = DrawPage(new Ui { G = g, T = state.PanelTheme });
             var size = new Size((int)Math.Round(Draw.PanelWidth * scale), (int)Math.Round(height * scale));
-            var area = Screen.FromRectangle(anchor).Bounds;
-            var margin = (int)(12 * scale);
-            var x = Math.Max(area.Left + margin, Math.Min(anchor.Right - size.Width, area.Right - size.Width - margin));
-            var y = anchor.Top > area.Top + area.Height / 2 ? anchor.Top - size.Height - margin : anchor.Bottom + margin;
-            var target = new Rectangle(new Point(x, y), size);
+            var target = ClaudeLimit.Layout.Panel(Screen.FromRectangle(anchor).Bounds, anchor, size, (int)(12 * scale));
             if (Bounds != target) Bounds = target;
         }
 
@@ -123,6 +128,9 @@ namespace ClaudeLimit
             var ui = new Ui { G = e.Graphics, T = state.PanelTheme, Mouse = new PointF(p.X / scale, p.Y / scale), Focus = focus };
             DrawPage(ui);
             hits = ui.Hits;
+            if (Windows11) return;
+            e.Graphics.ResetTransform();
+            using (var pen = new Pen(state.PanelTheme.Track)) e.Graphics.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
         }
 
         int HitAt(Point p) { return hits.FindIndex(h => h.Area.Contains(p.X / scale, p.Y / scale)); }

@@ -201,7 +201,10 @@ namespace ClaudeLimit
             Native.DwmSetWindowAttribute(menu.Handle, 33, ref round, 4);
             Native.SetForegroundWindow(ui.Handle); // so that clicking elsewhere closes the menu
             var b = widget.Bounds;
-            menu.Show(new Point(Cursor.Position.X, b.Top - 4), ToolStripDropDownDirection.AboveRight);
+            var screen = Screen.FromRectangle(b).Bounds;
+            if (b.Height > b.Width) menu.Show(Cursor.Position, ToolStripDropDownDirection.AboveRight);
+            else if (b.Top > screen.Top + screen.Height / 2) menu.Show(new Point(Cursor.Position.X, b.Top - 4), ToolStripDropDownDirection.AboveRight);
+            else menu.Show(new Point(Cursor.Position.X, b.Bottom + 4), ToolStripDropDownDirection.BelowRight);
         }
 
         public void Dispose()

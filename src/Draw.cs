@@ -118,6 +118,9 @@ namespace ClaudeLimit
             }
         }
 
+        /// <summary>Height of the compact layout used on left and right taskbars.</summary>
+        public const int VerticalLength = 100;
+
         static Color Fade(Color c, bool fade) { return fade ? Color.FromArgb(c.A * 45 / 100, c) : c; }
 
         public static Bitmap Widget(ViewState v, bool hover, int widthPx, int heightPx, float scale)
@@ -135,20 +138,27 @@ namespace ClaudeLimit
                 g.ScaleTransform(scale, scale);
                 if (hover) Fill(g, new RectangleF(0, 4, w, h - 8), 4, v.BarTheme.Hover);
 
-                if (v.Settings.ShowLogo) Spark(g, 16, h / 2, 8, Fade(v.BarTheme.Accent, v.Stale || v.Usage == null));
                 var session = v.Usage == null ? null : v.Usage.Session;
                 var weekly = v.Usage == null ? null : v.Usage.Weekly;
                 string five = L.T("5s", "5h"), seven = L.T("7g", "7d");
+                if (h > w)
+                {
+                    VerticalCell(g, v, five, session, w / 2, 18);
+                    VerticalCell(g, v, seven, weekly, w / 2, 66);
+                    return bmp;
+                }
+                if (v.Settings.ShowLogo) Spark(g, 16, h / 2, 8, Fade(v.BarTheme.Accent, v.Stale || v.Usage == null));
                 var x = ContentLeft(v.Settings);
+                var line = Math.Min(8.5f, h * 0.235f); // small taskbars are only 30 pixels high
                 if (v.Settings.Style == "rings")
                 {
-                    RingCell(g, v, five, session, x, h / 2);
-                    RingCell(g, v, seven, weekly, x + RingItem(v.Settings), h / 2);
+                    RingCell(g, v, five, session, x, h / 2, line);
+                    RingCell(g, v, seven, weekly, x + RingItem(v.Settings), h / 2, line);
                 }
                 else
                 {
-                    Row(g, v, five, session, x, h / 2 - 8.5f);
-                    Row(g, v, seven, weekly, x, h / 2 + 8.5f);
+                    Row(g, v, five, session, x, h / 2 - line);
+                    Row(g, v, seven, weekly, x, h / 2 + line);
                 }
             }
             return bmp;
@@ -169,7 +179,7 @@ namespace ClaudeLimit
                 Text(g, Countdown(limit, v.UtcNow), Regular, 11, Fade(t.Muted, fade), x + (bars ? 163 : 102), cy, AlignRight);
         }
 
-        static void RingCell(Graphics g, ViewState v, string label, Limit limit, float x, float cy)
+        static void RingCell(Graphics g, ViewState v, string label, Limit limit, float x, float cy, float line)
         {
             var t = v.BarTheme;
             var fade = v.Stale || v.Usage == null;
@@ -178,8 +188,20 @@ namespace ClaudeLimit
 
             Ring(g, x + 13, cy, 11.5f, limit == null ? 0 : v.Shown(used), Fade(t.Track, fade), Fade(color, fade));
             Text(g, label, Regular, 9.5f, Fade(t.Muted, fade), x + 13, cy, AlignCenter);
-            Text(g, limit == null ? "–" : Format.Percent(v.Shown(used)), Semibold, 12, Fade(color == t.Accent ? t.Text : color, fade), x + 31, v.Settings.ShowCountdown ? cy - 7 : cy);
-            if (v.Settings.ShowCountdown) Text(g, Countdown(limit, v.UtcNow), Regular, 10.5f, Fade(t.Muted, fade), x + 31, cy + 8);
+            Text(g, limit == null ? "–" : Format.Percent(v.Shown(used)), Semibold, 12, Fade(color == t.Accent ? t.Text : color, fade), x + 31, v.Settings.ShowCountdown ? cy - line + 1 : cy);
+            if (v.Settings.ShowCountdown) Text(g, Countdown(limit, v.UtcNow), Regular, 10.5f, Fade(t.Muted, fade), x + 31, cy + line);
+        }
+
+        static void VerticalCell(Graphics g, ViewState v, string label, Limit limit, float cx, float cy)
+        {
+            var t = v.BarTheme;
+            var fade = v.Stale || v.Usage == null;
+            var used = limit == null ? 0 : limit.PercentAt(v.UtcNow);
+            var color = t.ForPercent(used, v.Usage);
+
+            Ring(g, cx, cy, 11.5f, limit == null ? 0 : v.Shown(used), Fade(t.Track, fade), Fade(color, fade));
+            Text(g, label, Regular, 9.5f, Fade(t.Muted, fade), cx, cy, AlignCenter);
+            Text(g, limit == null ? "–" : Format.Percent(v.Shown(used)), Semibold, 12, Fade(color == t.Accent ? t.Text : color, fade), cx, cy + 22, AlignCenter);
         }
 
         static string Countdown(Limit limit, DateTime utcNow)
@@ -203,6 +225,25 @@ namespace ClaudeLimit
             foreach (var o in list)
                 if (o.Left < right && o.Right > right - width) right = o.Left - gap;
             return right - width;
+        }
+
+        /// <summary>Where the panel opens: beside the widget, on the screen side of the taskbar.</summary>
+        public static Rectangle Panel(Rectangle screen, Rectangle widget, Size size, int margin)
+        {
+            int x, y;
+            if (widget.Height > widget.Width)
+            {
+                x = widget.Left < screen.Left + screen.Width / 2 ? widget.Right + margin : widget.Left - size.Width - margin;
+                y = widget.Bottom - size.Height;
+            }
+            else
+            {
+                x = widget.Right - size.Width;
+                y = widget.Top > screen.Top + screen.Height / 2 ? widget.Top - size.Height - margin : widget.Bottom + margin;
+            }
+            x = Math.Max(screen.Left + margin, Math.Min(x, screen.Right - size.Width - margin));
+            y = Math.Max(screen.Top + margin, Math.Min(y, screen.Bottom - size.Height - margin));
+            return new Rectangle(new Point(x, y), size);
         }
 
         /// <summary>Distance from the taskbar's right edge to the left edge of its clock area.</summary>

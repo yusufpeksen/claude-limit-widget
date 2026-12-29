@@ -74,6 +74,14 @@ namespace ClaudeLimit
             Eq(110, Layout.ClockOffset(second, new Rectangle[0], 110), "secondary clock fallback");
             Eq(3983, Layout.Left(second.Right - offset, 204, 3, new[] { new Rectangle(4190, 1032, 187, 48) }), "secondary: left of another widget");
 
+            var screen = new Rectangle(0, 0, 1920, 1080);
+            var card = new Size(320, 400);
+            Eq(new Rectangle(1480, 628, 320, 400), Layout.Panel(screen, new Rectangle(1600, 1040, 200, 40), card, 12), "panel above a bottom taskbar");
+            Eq(new Rectangle(1480, 52, 320, 400), Layout.Panel(screen, new Rectangle(1600, 0, 200, 40), card, 12), "panel below a top taskbar");
+            Eq(new Rectangle(74, 550, 320, 400), Layout.Panel(screen, new Rectangle(0, 850, 62, 100), card, 12), "panel right of a left taskbar");
+            Eq(new Rectangle(1526, 550, 320, 400), Layout.Panel(screen, new Rectangle(1858, 850, 62, 100), card, 12), "panel left of a right taskbar");
+            Eq(new Point(74, 12), Layout.Panel(screen, new Rectangle(0, 850, 62, 100), new Size(320, 1200), 12).Location, "tall panel stays on screen");
+
             L.Use("en");
             Eq("5%", Format.Percent(5), "English percent");
             Eq("4d 19h", Format.Remaining(new TimeSpan(4, 19, 10, 0)), "English duration");
