@@ -102,7 +102,7 @@ try {
         [Windows.Forms.SendKeys]::SendWait('{ESC}')
         $embedded = Wait-Until $isEmbedded 30
     }
-    Start-Sleep 5 # time to measure the taskbar and settle
+    Start-Sleep 8 # time to measure the taskbar and settle
     $screen = [Windows.Forms.SystemInformation]::VirtualScreen
     [Desk]::Shot($Screenshot, $screen.Width, $screen.Height)
     [Desk]::Bars()

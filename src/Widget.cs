@@ -15,7 +15,7 @@ namespace ClaudeLimit
         public Rectangle Bounds { get; private set; }
         public float Scale { get; private set; }
 
-        static readonly TimeSpan MeasureInterval = TimeSpan.FromSeconds(10);
+        static readonly TimeSpan MeasureInterval = TimeSpan.FromSeconds(10), RetryInterval = TimeSpan.FromSeconds(2);
 
         readonly IntPtr bar;
         ViewState state;
@@ -25,7 +25,7 @@ namespace ClaudeLimit
         Settings layout;
 
         volatile Measured measured; // written by a worker thread
-        volatile bool measuring;
+        volatile bool measuring, incomplete;
         DateTime measuredAt;
         readonly DateTime created = DateTime.UtcNow;
 
@@ -49,6 +49,7 @@ namespace ClaudeLimit
                 hover = false;
                 try { CreateChild(); }
                 catch (Win32Exception) { return; } // Explorer is going away; try again on the next tick
+                incomplete = true; // the taskbar has just loaded, so measure it again soon
             }
 
             Place(barRect, trayStart.Value);
@@ -94,14 +95,21 @@ namespace ClaudeLimit
         {
             var now = DateTime.UtcNow;
             var fallback = (int)(110 * Scale);
-            if (!measuring && now - measuredAt > MeasureInterval)
+            if (!measuring && now - measuredAt > (incomplete ? RetryInterval : MeasureInterval))
             {
                 measuring = true;
                 measuredAt = now;
                 ThreadPool.QueueUserWorkItem(_ =>
                 {
-                    try { measured = Layout.Measure(barRect, ReadButtons(), fallback); }
+                    var complete = false;
+                    try
+                    {
+                        var result = Layout.Measure(barRect, ReadButtons(), fallback);
+                        complete = result.Buttons.Count > 0; // there is always a Start button
+                        measured = result;
+                    }
                     catch (Exception) { } // Explorer is busy or restarting; keep the previous answer
+                    incomplete = !complete;
                     measuring = false;
                 });
             }
