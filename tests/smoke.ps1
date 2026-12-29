@@ -17,21 +17,26 @@ public static class Desk {
     [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr h, int c);
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     static Desk() { SetProcessDPIAware(); }
     public static IntPtr Bar() { return FindWindowEx(IntPtr.Zero, IntPtr.Zero, "Shell_TrayWnd", IntPtr.Zero); }
     public static IntPtr Widget() { return Bar() == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(Bar(), IntPtr.Zero, IntPtr.Zero, "ClaudeLimitWidget"); }
     public static Rectangle Rect(IntPtr h) { R r; GetWindowRect(h, out r); return Rectangle.FromLTRB(r.L, r.T, r.Rr, r.B); }
     public static bool TrayReady() { var t = Bar() == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(Bar(), IntPtr.Zero, "TrayNotifyWnd", IntPtr.Zero); return t != IntPtr.Zero && Rect(t).Width > 0; }
     public static bool Visible(IntPtr h) { return IsWindowVisible(h); }
-    public static string Children() {
+    public static string Bars() {
         var o = new StringBuilder();
-        for (var h = GetWindow(Bar(), 5); h != IntPtr.Zero; h = GetWindow(h, 2)) { var s = new StringBuilder(200); GetClassName(h, s, 200); o.AppendLine("  " + s + " " + Rect(h) + " visible=" + IsWindowVisible(h)); }
+        for (var b = Bar(); b != IntPtr.Zero; b = FindWindowEx(IntPtr.Zero, b, "Shell_TrayWnd", IntPtr.Zero)) {
+            uint pid; GetWindowThreadProcessId(b, out pid);
+            o.AppendLine("Taskbar " + Rect(b) + " pid=" + pid);
+            for (var h = GetWindow(b, 5); h != IntPtr.Zero; h = GetWindow(h, 2)) { var s = new StringBuilder(200); GetClassName(h, s, 200); o.AppendLine("  " + s + " " + Rect(h) + " visible=" + IsWindowVisible(h)); }
+        }
         return o.ToString();
     }
     public static void Shot(string f, int w, int h) { using (var b = new Bitmap(w, h)) using (var g = Graphics.FromImage(b)) { g.CopyFromScreen(0, 0, 0, 0, b.Size); b.Save(f); } }
 }
 '@
-Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Windows.Forms, UIAutomationClient, UIAutomationTypes
 
 function Wait-Until([scriptblock]$Condition, [int]$Seconds) {
     for ($i = 0; $i -lt $Seconds * 4; $i++) { if (& $Condition) { return $true }; Start-Sleep -Milliseconds 250 }
@@ -63,6 +68,7 @@ if (-not (Wait-Until { [Desk]::TrayReady() } 20) -and $env:CI) {
     if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
 }
 $ready = Wait-Until { [Desk]::TrayReady() } 60
+Start-Sleep 3
 
 # Sample limits, so there is something to draw without an account.
 $data = Join-Path $env:LOCALAPPDATA 'ClaudeLimitWidget'
@@ -74,11 +80,11 @@ $now = [DateTime]::UtcNow
 
 $widget = Start-Process (Join-Path $PSScriptRoot '..\ClaudeLimitWidget.exe') -PassThru
 try {
-    $embedded = Wait-Until { [Desk]::Widget() -ne [IntPtr]::Zero } 20
-    Start-Sleep 2
+    $embedded = Wait-Until { $w = [Desk]::Widget(); $w -ne [IntPtr]::Zero -and [Desk]::Rect([Desk]::Bar()).Contains([Desk]::Rect($w)) } 40
+    Start-Sleep 5 # time to measure the taskbar and settle
     $screen = [Windows.Forms.SystemInformation]::VirtualScreen
     [Desk]::Shot($Screenshot, $screen.Width, $screen.Height)
-    "Taskbar $([Desk]::Rect([Desk]::Bar()))"; [Desk]::Children()
+    [Desk]::Bars()
     if (Test-Path "$data\error.log") { throw (Get-Content "$data\error.log" -Raw) }
     if ($widget.HasExited) { throw "Widget exited with code $($widget.ExitCode)" }
     if (-not $ready) { throw 'This machine never finished loading its taskbar' }
@@ -88,6 +94,17 @@ try {
     if (-not [Desk]::Visible([Desk]::Widget())) { throw 'Widget is hidden' }
     if (-not $bar.Contains($rect)) { throw "Widget $rect is outside the taskbar $bar" }
     if ($Vertical -and $bar.Height -le $bar.Width) { throw 'Taskbar did not become vertical' }
+
+    # It must not cover app buttons, unless it is already as small as it gets (68 pixels at 100% scaling).
+    if (-not $Vertical) {
+        $root = [Windows.Automation.AutomationElement]::FromHandle([Desk]::Bar())
+        $isButton = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::Button)
+        $end = $root.FindAll('Descendants', $isButton) | ForEach-Object { $_.Current.BoundingRectangle } |
+            Where-Object { -not $_.IsEmpty -and $_.Right -le $bar.Right -and $_.Left -lt $rect.Right } | ForEach-Object { $_.Right } | Measure-Object -Maximum
+        "App buttons end at $($end.Maximum)"
+        if (-not $end.Count) { throw 'Could not find any taskbar buttons' }
+        if ($rect.Left -lt $end.Maximum -and $rect.Width -gt 68) { throw "Widget $rect covers app buttons" }
+    }
     "PASSED: widget at $rect"
 }
 finally { if (-not $widget.HasExited) { $widget.Kill() } }

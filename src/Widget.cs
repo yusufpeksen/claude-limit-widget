@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Drawing;
 using System.Threading;
 using System.Windows.Automation;
@@ -46,18 +47,24 @@ namespace ClaudeLimit
             {
                 drawn = null;
                 hover = false;
-                CreateHandle(new CreateParams
-                {
-                    Caption = "ClaudeLimitWidget",
-                    Parent = bar,
-                    Style = unchecked((int)0x54000000),   // WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS
-                    ExStyle = 0x08080000,                 // WS_EX_LAYERED | WS_EX_NOACTIVATE
-                    Width = 1, Height = 1
-                });
+                try { CreateChild(); }
+                catch (Win32Exception) { return; } // Explorer is going away; try again on the next tick
             }
 
             Place(barRect, trayStart.Value);
             Paint();
+        }
+
+        void CreateChild()
+        {
+            CreateHandle(new CreateParams
+            {
+                Caption = "ClaudeLimitWidget",
+                Parent = bar,
+                Style = unchecked((int)0x54000000),   // WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS
+                ExStyle = 0x08080000,                 // WS_EX_LAYERED | WS_EX_NOACTIVATE
+                Width = 1, Height = 1
+            });
         }
 
         /// <summary>
@@ -105,11 +112,12 @@ namespace ClaudeLimit
         List<TaskbarItem> ReadButtons()
         {
             var items = new List<TaskbarItem>();
+            var root = AutomationElement.FromHandle(bar); // before the request: it needs a live element
             var request = new CacheRequest { AutomationElementMode = AutomationElementMode.None };
             request.Add(AutomationElement.AutomationIdProperty);
             request.Add(AutomationElement.BoundingRectangleProperty);
             using (request.Activate())
-                foreach (AutomationElement e in AutomationElement.FromHandle(bar).FindAll(TreeScope.Descendants,
+                foreach (AutomationElement e in root.FindAll(TreeScope.Descendants,
                     new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)))
                 {
                     var r = e.Cached.BoundingRectangle;
