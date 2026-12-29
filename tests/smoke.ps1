@@ -80,7 +80,14 @@ $now = [DateTime]::UtcNow
 
 $widget = Start-Process (Join-Path $PSScriptRoot '..\ClaudeLimitWidget.exe') -PassThru
 try {
-    $embedded = Wait-Until { $w = [Desk]::Widget(); $w -ne [IntPtr]::Zero -and [Desk]::Rect([Desk]::Bar()).Contains([Desk]::Rect($w)) } 40
+    $isEmbedded = { $w = [Desk]::Widget(); $w -ne [IntPtr]::Zero -and [Desk]::Rect([Desk]::Bar()).Contains([Desk]::Rect($w)) }
+    $embedded = Wait-Until $isEmbedded 15
+    if (-not $embedded -and $env:CI) {
+        # While the Start menu is open Windows 11 refuses new taskbar children; the widget must recover once it closes.
+        'Not embedded yet: closing the Start menu'
+        [Windows.Forms.SendKeys]::SendWait('{ESC}')
+        $embedded = Wait-Until $isEmbedded 30
+    }
     Start-Sleep 5 # time to measure the taskbar and settle
     $screen = [Windows.Forms.SystemInformation]::VirtualScreen
     [Desk]::Shot($Screenshot, $screen.Width, $screen.Height)
@@ -97,6 +104,9 @@ try {
 
     # It must not cover app buttons, unless it is already as small as it gets (68 pixels at 100% scaling).
     if (-not $Vertical) {
+        # PowerShell does not load the providers for classic (Windows 10) taskbar buttons by itself.
+        $providers = [Reflection.Assembly]::LoadWithPartialName('UIAutomationClientsideProviders')
+        [Windows.Automation.ClientSettings]::RegisterClientSideProviderAssembly($providers.GetName())
         $root = [Windows.Automation.AutomationElement]::FromHandle([Desk]::Bar())
         $isButton = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::Button)
         $end = $root.FindAll('Descendants', $isButton) | ForEach-Object { $_.Current.BoundingRectangle } |
