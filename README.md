@@ -44,7 +44,7 @@ Settings and the last known limits are in `%LOCALAPPDATA%\ClaudeLimitWidget`.
 - It does not renew an expired token, because that could sign Claude Code out. The widget fades until you use Claude Code again.
 - It relies on an undocumented Anthropic endpoint (`/api/oauth/usage`), and Windows has no official way to embed taskbar widgets.
   An update to either can break it.
-- Windows does not reserve space for the widget. With many open windows, taskbar buttons can end up underneath it.
+- Windows does not reserve space for the widget. When the taskbar gets crowded the widget shrinks, but on a completely full taskbar it can still cover a button.
 
 ## Development
 

@@ -118,12 +118,28 @@ namespace ClaudeLimit
             }
         }
 
+        /// <summary>The user's layout followed by ever smaller ones, for crowded taskbars.</summary>
+        public static List<Settings> Variants(Settings s)
+        {
+            var list = new List<Settings> { s };
+            Action<Action<Settings>> add = edit =>
+            {
+                var smaller = list[list.Count - 1].Clone();
+                edit(smaller);
+                if (WidgetWidth(smaller) < WidgetWidth(list[list.Count - 1])) list.Add(smaller);
+            };
+            add(o => o.ShowCountdown = false);
+            add(o => o.ShowLogo = false);
+            add(o => o.Style = "text");
+            return list;
+        }
+
         /// <summary>Height of the compact layout used on left and right taskbars.</summary>
         public const int VerticalLength = 100;
 
         static Color Fade(Color c, bool fade) { return fade ? Color.FromArgb(c.A * 45 / 100, c) : c; }
 
-        public static Bitmap Widget(ViewState v, bool hover, int widthPx, int heightPx, float scale)
+        public static Bitmap Widget(ViewState v, Settings layout, bool hover, int widthPx, int heightPx, float scale)
         {
             var bmp = new Bitmap(widthPx, heightPx, PixelFormat.Format32bppArgb);
             using (var g = Graphics.FromImage(bmp))
@@ -147,39 +163,39 @@ namespace ClaudeLimit
                     VerticalCell(g, v, seven, weekly, w / 2, 66);
                     return bmp;
                 }
-                if (v.Settings.ShowLogo) Spark(g, 16, h / 2, 8, Fade(v.BarTheme.Accent, v.Stale || v.Usage == null));
-                var x = ContentLeft(v.Settings);
+                if (layout.ShowLogo) Spark(g, 16, h / 2, 8, Fade(v.BarTheme.Accent, v.Stale || v.Usage == null));
+                var x = ContentLeft(layout);
                 var line = Math.Min(8.5f, h * 0.235f); // small taskbars are only 30 pixels high
-                if (v.Settings.Style == "rings")
+                if (layout.Style == "rings")
                 {
-                    RingCell(g, v, five, session, x, h / 2, line);
-                    RingCell(g, v, seven, weekly, x + RingItem(v.Settings), h / 2, line);
+                    RingCell(g, v, layout, five, session, x, h / 2, line);
+                    RingCell(g, v, layout, seven, weekly, x + RingItem(layout), h / 2, line);
                 }
                 else
                 {
-                    Row(g, v, five, session, x, h / 2 - line);
-                    Row(g, v, seven, weekly, x, h / 2 + line);
+                    Row(g, v, layout, five, session, x, h / 2 - line);
+                    Row(g, v, layout, seven, weekly, x, h / 2 + line);
                 }
             }
             return bmp;
         }
 
-        static void Row(Graphics g, ViewState v, string label, Limit limit, float x, float cy)
+        static void Row(Graphics g, ViewState v, Settings layout, string label, Limit limit, float x, float cy)
         {
             var t = v.BarTheme;
             var fade = v.Stale || v.Usage == null;
             var used = limit == null ? 0 : limit.PercentAt(v.UtcNow);
             var color = t.ForPercent(used, v.Usage);
-            var bars = v.Settings.Style == "bars";
+            var bars = layout.Style == "bars";
 
             Text(g, label, Regular, 11, Fade(t.Muted, fade), x, cy);
             if (bars) Bar(g, new RectangleF(x + 18, cy - 2, 58, 4), limit == null ? 0 : v.Shown(used), Fade(t.Track, fade), Fade(color, fade));
             Text(g, limit == null ? "–" : Format.Percent(v.Shown(used)), Semibold, 12, Fade(color == t.Accent && bars ? t.Text : color, fade), x + (bars ? 112 : 50), cy, AlignRight);
-            if (v.Settings.ShowCountdown)
+            if (layout.ShowCountdown)
                 Text(g, Countdown(limit, v.UtcNow), Regular, 11, Fade(t.Muted, fade), x + (bars ? 163 : 102), cy, AlignRight);
         }
 
-        static void RingCell(Graphics g, ViewState v, string label, Limit limit, float x, float cy, float line)
+        static void RingCell(Graphics g, ViewState v, Settings layout, string label, Limit limit, float x, float cy, float line)
         {
             var t = v.BarTheme;
             var fade = v.Stale || v.Usage == null;
@@ -188,8 +204,8 @@ namespace ClaudeLimit
 
             Ring(g, x + 13, cy, 11.5f, limit == null ? 0 : v.Shown(used), Fade(t.Track, fade), Fade(color, fade));
             Text(g, label, Regular, 9.5f, Fade(t.Muted, fade), x + 13, cy, AlignCenter);
-            Text(g, limit == null ? "–" : Format.Percent(v.Shown(used)), Semibold, 12, Fade(color == t.Accent ? t.Text : color, fade), x + 31, v.Settings.ShowCountdown ? cy - line + 1 : cy);
-            if (v.Settings.ShowCountdown) Text(g, Countdown(limit, v.UtcNow), Regular, 10.5f, Fade(t.Muted, fade), x + 31, cy + line);
+            Text(g, limit == null ? "–" : Format.Percent(v.Shown(used)), Semibold, 12, Fade(color == t.Accent ? t.Text : color, fade), x + 31, layout.ShowCountdown ? cy - line + 1 : cy);
+            if (layout.ShowCountdown) Text(g, Countdown(limit, v.UtcNow), Regular, 10.5f, Fade(t.Muted, fade), x + 31, cy + line);
         }
 
         static void VerticalCell(Graphics g, ViewState v, string label, Limit limit, float cx, float cy)
@@ -246,13 +262,44 @@ namespace ClaudeLimit
             return new Rectangle(new Point(x, y), size);
         }
 
-        /// <summary>Distance from the taskbar's right edge to the left edge of its clock area.</summary>
-        public static int ClockOffset(Rectangle bar, IEnumerable<Rectangle> trayItems, int fallback)
+        /// <summary>Sorts a taskbar's buttons into the clock area, the weather button and everything else.</summary>
+        public static Measured Measure(Rectangle bar, IEnumerable<TaskbarItem> items, int fallbackClock)
         {
-            var left = int.MaxValue;
-            foreach (var r in trayItems)
-                if (r.Width > 0 && r.Left > bar.Left + bar.Width / 2 && r.Right <= bar.Right) left = Math.Min(left, r.Left);
-            return left == int.MaxValue ? fallback : bar.Right - left;
+            var clock = int.MaxValue;
+            var buttons = new List<Rectangle>();
+            Rectangle? weather = null;
+            foreach (var i in items)
+            {
+                var r = i.Area;
+                if (r.Width <= 0 || r.Left < bar.Left || r.Right > bar.Right) continue;
+                var onRight = r.Left > bar.Left + bar.Width / 2;
+                if (i.Id == "SystemTrayIcon") { if (onRight) clock = Math.Min(clock, r.Left); }
+                else if (i.Id == "WidgetsButton" && onRight) weather = r;
+                else buttons.Add(r);
+            }
+            return new Measured { ClockOffset = clock == int.MaxValue ? fallbackClock : bar.Right - clock, Weather = weather, Buttons = buttons };
+        }
+    }
+
+    public struct TaskbarItem
+    {
+        public string Id;
+        public Rectangle Area;
+    }
+
+    /// <summary>What UI Automation knows about a taskbar that has no window of its own.</summary>
+    public class Measured
+    {
+        public int ClockOffset; // from the taskbar's right edge
+        public Rectangle? Weather;
+        public List<Rectangle> Buttons = new List<Rectangle>();
+
+        /// <summary>Right edge of the last app button before the tray.</summary>
+        public int ButtonsEnd(int trayStart)
+        {
+            var end = int.MinValue;
+            foreach (var b in Buttons) if (b.Right <= trayStart) end = Math.Max(end, b.Right);
+            return end;
         }
     }
 }

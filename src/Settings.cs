@@ -44,6 +44,8 @@ namespace ClaudeLimit
             return s;
         }
 
+        public Settings Clone() { return (Settings)MemberwiseClone(); }
+
         public string ToJson() { return new JavaScriptSerializer().Serialize(this); }
 
         public static Settings Load()

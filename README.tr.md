@@ -44,7 +44,7 @@ Ayarlar ve son bilinen limitler `%LOCALAPPDATA%\ClaudeLimitWidget` klasöründed
 - Süresi dolan token'ı yenilemez, çünkü bu Claude Code oturumunu kapatabilir. Claude Code'u yeniden kullanana kadar widget soluk görünür.
 - Belgelenmemiş bir Anthropic adresine (`/api/oauth/usage`) dayanır. Windows'ta taskbar'a widget gömmenin resmi yolu da yoktur.
   İkisinden birine gelen güncelleme widget'ı bozabilir.
-- Windows widget'a yer ayırmaz. Çok pencere açıkken taskbar düğmeleri altında kalabilir.
+- Windows widget'a yer ayırmaz. Taskbar kalabalıklaşınca widget küçülür, ama tamamen dolu taskbar'da yine de bir düğmeyi kapatabilir.
 
 ## Geliştirme
 

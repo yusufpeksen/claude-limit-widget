@@ -21,6 +21,7 @@ public static class Desk {
     public static IntPtr Bar() { return FindWindowEx(IntPtr.Zero, IntPtr.Zero, "Shell_TrayWnd", IntPtr.Zero); }
     public static IntPtr Widget() { return Bar() == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(Bar(), IntPtr.Zero, IntPtr.Zero, "ClaudeLimitWidget"); }
     public static Rectangle Rect(IntPtr h) { R r; GetWindowRect(h, out r); return Rectangle.FromLTRB(r.L, r.T, r.Rr, r.B); }
+    public static bool TrayReady() { var t = Bar() == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(Bar(), IntPtr.Zero, "TrayNotifyWnd", IntPtr.Zero); return t != IntPtr.Zero && Rect(t).Width > 0; }
     public static bool Visible(IntPtr h) { return IsWindowVisible(h); }
     public static string Children() {
         var o = new StringBuilder();
@@ -51,7 +52,17 @@ if ($Vertical) {
     Start-Sleep 2
     if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
 }
-if (-not (Wait-Until { [Desk]::Bar() -ne [IntPtr]::Zero } 30)) { throw 'This machine has no taskbar' }
+if (-not (Wait-Until { [Desk]::TrayReady() } 20) -and $env:CI) {
+    # Fresh CI images can be stuck on the first-run privacy page, which keeps the taskbar from loading.
+    'Skipping the first-run page'
+    $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
+    New-Item $policy -Force | Out-Null
+    Set-ItemProperty $policy DisablePrivacyExperience 1 -Type DWord
+    Get-Process WWAHost, UserOOBEBroker, explorer -ErrorAction SilentlyContinue | Stop-Process -Force
+    Start-Sleep 3
+    if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }
+}
+$ready = Wait-Until { [Desk]::TrayReady() } 60
 
 # Sample limits, so there is something to draw without an account.
 $data = Join-Path $env:LOCALAPPDATA 'ClaudeLimitWidget'
@@ -70,6 +81,7 @@ try {
     "Taskbar $([Desk]::Rect([Desk]::Bar()))"; [Desk]::Children()
     if (Test-Path "$data\error.log") { throw (Get-Content "$data\error.log" -Raw) }
     if ($widget.HasExited) { throw "Widget exited with code $($widget.ExitCode)" }
+    if (-not $ready) { throw 'This machine never finished loading its taskbar' }
     if (-not $embedded) { throw 'Widget did not embed itself in the taskbar' }
 
     $bar = [Desk]::Rect([Desk]::Bar()); $rect = [Desk]::Rect([Desk]::Widget())

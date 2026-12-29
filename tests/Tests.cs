@@ -19,6 +19,8 @@ namespace ClaudeLimit
             Console.WriteLine("FAIL  " + name + ": expected <" + expected + "> got <" + actual + ">");
         }
 
+        static TaskbarItem Item(string id, int left, int width) { return new TaskbarItem { Id = id, Area = new Rectangle(left, 1032, width, 48) }; }
+
         static bool Throws(string json)
         {
             try { Usage.Parse(json, DateTime.UtcNow); return false; } catch (Exception) { return true; }
@@ -69,10 +71,22 @@ namespace ClaudeLimit
             Eq(1615, Layout.Left(2204, 250, 3, new[] { new Rectangle(1868, 0, 100, 60), new Rectangle(1971, 0, 230, 60) }), "two widgets, any order");
 
             var second = new Rectangle(2560, 1032, 1920, 48);
-            var offset = Layout.ClockOffset(second, new[] { new Rectangle(4448, 1032, 24, 48), new Rectangle(4379, 1032, 65, 48), Rectangle.Empty }, 110);
-            Eq(101, offset, "secondary clock offset");
-            Eq(110, Layout.ClockOffset(second, new Rectangle[0], 110), "secondary clock fallback");
-            Eq(3983, Layout.Left(second.Right - offset, 204, 3, new[] { new Rectangle(4190, 1032, 187, 48) }), "secondary: left of another widget");
+            var m = Layout.Measure(second, new[] {
+                Item("StartButton", 2560, 55), Item("app", 3455, 44), Item("SystemTrayIcon", 4448, 24), Item("SystemTrayIcon", 4379, 65), Item("off-screen", 0, 0) }, 110);
+            Eq(101, m.ClockOffset, "secondary clock offset");
+            Eq(3499, m.ButtonsEnd(4379), "end of app buttons");
+            Eq(false, m.Weather.HasValue, "no weather button");
+            Eq(110, Layout.Measure(second, new TaskbarItem[0], 110).ClockOffset, "secondary clock fallback");
+            Eq(3983, Layout.Left(second.Right - m.ClockOffset, 204, 3, new[] { new Rectangle(4190, 1032, 187, 48) }), "secondary: left of another widget");
+            m = Layout.Measure(second, new[] { Item("WidgetsButton", 4200, 160), Item("app", 3455, 44) }, 110);
+            Eq(4200, m.Weather.Value.Left, "weather button next to the clock");
+            Eq(3499, m.ButtonsEnd(4379), "weather button is not an app button");
+            Eq(false, Layout.Measure(second, new[] { Item("WidgetsButton", 2560, 160) }, 110).Weather.HasValue, "weather button on the left");
+
+            var widths = string.Join(" ", Draw.Variants(new Settings()).ConvertAll(o => Draw.WidgetWidth(o).ToString()).ToArray());
+            Eq("204 153 130 68", widths, "layouts shrink");
+            Eq(1, Draw.Variants(new Settings { Style = "text", ShowLogo = false, ShowCountdown = false }).Count, "smallest layout has no smaller one");
+
 
             var screen = new Rectangle(0, 0, 1920, 1080);
             var card = new Size(320, 400);
@@ -195,7 +209,7 @@ namespace ClaudeLimit
                     var left = 30 + cell * i;
                     using (var b = new SolidBrush(v.BarTheme.Text.R > 128 ? Color.FromArgb(28, 28, 28) : Color.FromArgb(238, 238, 238)))
                         g.FillRectangle(b, left, 24, 480, 72);
-                    using (var w = Draw.Widget(v, false, (int)(Draw.WidgetWidth(v.Settings) * s), 72, s)) g.DrawImageUnscaled(w, left + 8, 24);
+                    using (var w = Draw.Widget(v, v.Settings, false, (int)(Draw.WidgetWidth(v.Settings) * s), 72, s)) g.DrawImageUnscaled(w, left + 8, 24);
                     using (var p = new Bitmap(480, 960))
                     using (var pg = Graphics.FromImage(p))
                     {

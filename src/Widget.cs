@@ -14,17 +14,19 @@ namespace ClaudeLimit
         public Rectangle Bounds { get; private set; }
         public float Scale { get; private set; }
 
-        static readonly TimeSpan ClockCheckInterval = TimeSpan.FromSeconds(15);
+        static readonly TimeSpan MeasureInterval = TimeSpan.FromSeconds(10);
 
         readonly IntPtr bar;
         ViewState state;
         bool hover, vertical;
         string drawn;
 
-        // Secondary taskbars only; written by a worker thread.
-        volatile int clockOffset = -1;
+        Settings layout;
+
+        volatile Measured measured; // written by a worker thread
         volatile bool measuring;
         DateTime measuredAt;
+        readonly DateTime created = DateTime.UtcNow;
 
         public TaskbarWidget(IntPtr taskbar) { bar = taskbar; Scale = 1; }
 
@@ -36,6 +38,7 @@ namespace ClaudeLimit
             if (barRect.IsEmpty) return;
             Scale = Math.Max(96, Native.GetDpiForWindow(bar)) / 96f;
             vertical = barRect.Height > barRect.Width;
+            if (!Measure(barRect)) return;
             var trayStart = TrayStart(barRect);
             if (trayStart == null) return;
 
@@ -68,43 +71,55 @@ namespace ClaudeLimit
                 var tray = Native.FindWindowEx(bar, IntPtr.Zero, cls, null);
                 if (tray == IntPtr.Zero || !Native.IsWindowVisible(tray)) continue;
                 var r = Native.WindowRect(tray);
+                if (r.IsEmpty || r.Width == 0 || r.Height == 0) return null; // Explorer is still starting
                 return vertical ? r.Top : r.Left;
             }
             if (vertical) return barRect.Bottom - (int)(48 * Scale);
+            // Windows 11 secondary taskbars draw their clock without a window.
+            return barRect.Right - measured.ClockOffset;
+        }
 
-            // Windows 11 secondary taskbars draw their clock without a window, so ask UI Automation where it is.
-            // Never on the UI thread: it shares an input queue with Explorer and must not block.
-            if (!measuring && DateTime.UtcNow - measuredAt > ClockCheckInterval)
+        /// <summary>
+        /// Asks UI Automation where the taskbar's buttons are; returns false until the first answer.
+        /// Never on the UI thread: it shares an input queue with Explorer and must not block.
+        /// </summary>
+        bool Measure(Rectangle barRect)
+        {
+            var now = DateTime.UtcNow;
+            var fallback = (int)(110 * Scale);
+            if (!measuring && now - measuredAt > MeasureInterval)
             {
                 measuring = true;
-                measuredAt = DateTime.UtcNow;
-                var fallback = (int)(110 * Scale);
+                measuredAt = now;
                 ThreadPool.QueueUserWorkItem(_ =>
                 {
-                    try { clockOffset = MeasureClock(barRect, fallback); }
-                    catch (Exception) { if (clockOffset < 0) clockOffset = fallback; }
+                    try { measured = Layout.Measure(barRect, ReadButtons(), fallback); }
+                    catch (Exception) { } // Explorer is busy or restarting; keep the previous answer
                     measuring = false;
                 });
             }
-            return clockOffset < 0 ? (int?)null : barRect.Right - clockOffset;
+            if (measured == null && now - created > TimeSpan.FromSeconds(3)) measured = new Measured { ClockOffset = fallback };
+            return measured != null;
         }
 
-        int MeasureClock(Rectangle barRect, int fallback)
+        List<TaskbarItem> ReadButtons()
         {
-            var items = new List<Rectangle>();
-            var found = AutomationElement.FromHandle(bar).FindAll(TreeScope.Descendants,
-                new PropertyCondition(AutomationElement.AutomationIdProperty, "SystemTrayIcon"));
-            foreach (AutomationElement e in found)
-            {
-                var r = e.Current.BoundingRectangle;
-                if (!r.IsEmpty) items.Add(Rectangle.FromLTRB((int)r.Left, (int)r.Top, (int)r.Right, (int)r.Bottom));
-            }
-            return Layout.ClockOffset(barRect, items, fallback);
+            var items = new List<TaskbarItem>();
+            var request = new CacheRequest { AutomationElementMode = AutomationElementMode.None };
+            request.Add(AutomationElement.AutomationIdProperty);
+            request.Add(AutomationElement.BoundingRectangleProperty);
+            using (request.Activate())
+                foreach (AutomationElement e in AutomationElement.FromHandle(bar).FindAll(TreeScope.Descendants,
+                    new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button)))
+                {
+                    var r = e.Cached.BoundingRectangle;
+                    if (!r.IsEmpty) items.Add(new TaskbarItem { Id = e.Cached.AutomationId, Area = Rectangle.FromLTRB((int)r.Left, (int)r.Top, (int)r.Right, (int)r.Bottom) });
+                }
+            return items;
         }
 
         void Place(Rectangle barRect, int trayStart)
         {
-            var length = (int)Math.Round((vertical ? Draw.VerticalLength : Draw.WidgetWidth(state.Settings)) * Scale);
             var barLength = vertical ? barRect.Height : barRect.Width;
 
             var others = new List<Rectangle>();
@@ -120,7 +135,18 @@ namespace ClaudeLimit
                 else if (r.Width > 0) others.Add(r);
             }
 
-            var start = Layout.Left(trayStart, length, (int)Math.Round(3 * Scale), others);
+            if (!vertical && measured.Weather.HasValue) others.Add(measured.Weather.Value);
+
+            // Use the largest layout that does not cover app buttons.
+            int gap = (int)Math.Round(3 * Scale), start = 0, length = 0;
+            var buttonsEnd = measured.ButtonsEnd(trayStart);
+            foreach (var variant in Draw.Variants(state.Settings))
+            {
+                layout = variant;
+                length = (int)Math.Round((vertical ? Draw.VerticalLength : Draw.WidgetWidth(variant)) * Scale);
+                start = Layout.Left(trayStart, length, gap, others);
+                if (vertical || start >= buttonsEnd) break;
+            }
             var target = vertical ? new Rectangle(barRect.Left, start, barRect.Width, length) : new Rectangle(start, barRect.Top, length, barRect.Height);
             if (target == Bounds && target == Native.WindowRect(Handle) && !covered) return;
 
@@ -142,7 +168,7 @@ namespace ClaudeLimit
             var fetched = state.Usage == null ? 0 : state.Usage.FetchedAt.Ticks;
             var key = string.Join("|", Bounds.Size, Scale, hover, state.BarTheme.Text, state.SettingsVersion, state.Stale, fetched, Minutes(true), Minutes(false));
             if (key == drawn) return;
-            using (var bmp = Draw.Widget(state, hover, Bounds.Width, Bounds.Height, Scale))
+            using (var bmp = Draw.Widget(state, layout, hover, Bounds.Width, Bounds.Height, Scale))
                 if (Native.SetLayeredBitmap(Handle, bmp)) drawn = key;
         }
 
