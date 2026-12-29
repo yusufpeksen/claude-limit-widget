@@ -5,8 +5,8 @@ With -Vertical it first moves the taskbar to the left edge, which restarts Explo
 param([switch]$Vertical, [string]$Screenshot = 'smoke.png')
 $ErrorActionPreference = 'Stop'
 
-Add-Type -ReferencedAssemblies System.Drawing @'
-using System; using System.Collections.Generic; using System.Drawing; using System.Runtime.InteropServices; using System.Text;
+Add-Type -ReferencedAssemblies System.Drawing, Accessibility @'
+using System; using System.Collections.Generic; using System.Drawing; using Accessibility; using System.Runtime.InteropServices; using System.Text;
 public static class Desk {
     [StructLayout(LayoutKind.Sequential)] public struct R { public int L, T, Rr, B; }
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -18,6 +18,7 @@ public static class Desk {
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr h, uint id, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out IAccessible a);
     static Desk() { SetProcessDPIAware(); }
     public static IntPtr Bar() { return FindWindowEx(IntPtr.Zero, IntPtr.Zero, "Shell_TrayWnd", IntPtr.Zero); }
     public static IntPtr Widget() { return Bar() == IntPtr.Zero ? IntPtr.Zero : FindWindowEx(Bar(), IntPtr.Zero, IntPtr.Zero, "ClaudeLimitWidget"); }
@@ -32,6 +33,19 @@ public static class Desk {
             for (var h = GetWindow(b, 5); h != IntPtr.Zero; h = GetWindow(h, 2)) { var s = new StringBuilder(200); GetClassName(h, s, 200); o.AppendLine("  " + s + " " + Rect(h) + " visible=" + IsWindowVisible(h)); }
         }
         return o.ToString();
+    }
+    /// Right edges of the app buttons on a classic taskbar, which UI Automation does not list for PowerShell.
+    public static int[] ClassicButtonEdges() {
+        var h = Bar();
+        foreach (var c in new[] { "ReBarWindow32", "MSTaskSwWClass", "MSTaskListWClass" }) h = FindWindowEx(h, IntPtr.Zero, c, IntPtr.Zero);
+        var iid = new Guid("618736e0-3c3d-11cf-810c-00aa00389b71");
+        var edges = new List<int>(); IAccessible a;
+        if (AccessibleObjectFromWindow(h, 0xFFFFFFFC, ref iid, out a) != 0) return edges.ToArray();
+        for (var i = 1; i <= a.accChildCount; i++) {
+            int x, y, w, t; a.accLocation(out x, out y, out w, out t, i);
+            if (w > 0 && Equals(a.get_accRole(i), 43)) edges.Add(x + w); // 43: push button
+        }
+        return edges.ToArray();
     }
     public static void Shot(string f, int w, int h) { using (var b = new Bitmap(w, h)) using (var g = Graphics.FromImage(b)) { g.CopyFromScreen(0, 0, 0, 0, b.Size); b.Save(f); } }
 }
@@ -104,13 +118,12 @@ try {
 
     # It must not cover app buttons, unless it is already as small as it gets (68 pixels at 100% scaling).
     if (-not $Vertical) {
-        # PowerShell does not load the providers for classic (Windows 10) taskbar buttons by itself.
-        $providers = [Reflection.Assembly]::LoadWithPartialName('UIAutomationClientsideProviders')
-        [Windows.Automation.ClientSettings]::RegisterClientSideProviderAssembly($providers.GetName())
         $root = [Windows.Automation.AutomationElement]::FromHandle([Desk]::Bar())
         $isButton = New-Object Windows.Automation.PropertyCondition ([Windows.Automation.AutomationElement]::ControlTypeProperty), ([Windows.Automation.ControlType]::Button)
-        $end = $root.FindAll('Descendants', $isButton) | ForEach-Object { $_.Current.BoundingRectangle } |
-            Where-Object { -not $_.IsEmpty -and $_.Right -le $bar.Right -and $_.Left -lt $rect.Right } | ForEach-Object { $_.Right } | Measure-Object -Maximum
+        $edges = @($root.FindAll('Descendants', $isButton) | ForEach-Object { $_.Current.BoundingRectangle } |
+            Where-Object { -not $_.IsEmpty -and $_.Left -ge $bar.Left -and $_.Left -lt $rect.Right } | ForEach-Object { $_.Right })
+        if (-not $edges) { $edges = @([Desk]::ClassicButtonEdges()) } # Windows 10
+        $end = $edges | Measure-Object -Maximum
         "App buttons end at $($end.Maximum)"
         if (-not $end.Count) { throw 'Could not find any taskbar buttons' }
         if ($rect.Left -lt $end.Maximum -and $rect.Width -gt 68) { throw "Widget $rect covers app buttons" }
